@@ -1126,7 +1126,7 @@ export default function Home() {
 
         <footer className="page-footer">
           <span>Kigumo Sub-County Hospital</span>
-          <span>Daily bed return <i aria-hidden="true">·</i> Ministry of Health, Kenya</span>
+          <span>Daily bed return <i aria-hidden="true">·</i> Ministry of Health, Kenya, Muranga</span>
         </footer>
         </div>
         </main>
