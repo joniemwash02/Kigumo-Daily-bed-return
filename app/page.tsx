@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { createAuthClient } from "better-auth/react";
 
 type Field = {
   key: string;
@@ -15,6 +16,36 @@ type EntryGroupConfig = {
   id: string;
   title: string;
   fields: Field[];
+};
+
+type MovementType =
+  | "Admission"
+  | "Discharge"
+  | "TransferIn"
+  | "TransferOut"
+  | "LeaveFrom"
+  | "LeaveTo"
+  | "SelfDischargeReturned"
+  | "SelfDischargeDischarged";
+
+type Ward = (typeof wards)[number];
+
+type BedCountInput = {
+  period: "PreviousDay" | "Today";
+  patientCount: number;
+  accommodated: number;
+  vacantBeds: number;
+  total: number;
+};
+
+type ReportSummary = {
+  id: string;
+  hospital: string;
+  ward: string;
+  reportDate: string;
+  createdAt: string;
+  bedCounts: BedCountInput[];
+  _count: { movements: number };
 };
 
 const entryGroups: EntryGroupConfig[] = [
@@ -89,10 +120,70 @@ const entryGroups: EntryGroupConfig[] = [
 
 const countCategories = ["Patient", "Accommodated", "Vacant beds", "Total"];
 const wards = ["Maternity", "Male", "Female", "Paediatric"];
+const authClient = createAuthClient();
+const movementTypeByGroup: Record<string, MovementType> = {
+  admissions: "Admission",
+  discharges: "Discharge",
+  transferIn: "TransferIn",
+  transferOut: "TransferOut",
+  leaveFrom: "LeaveFrom",
+  leaveTo: "LeaveTo",
+  selfDischargeReturned: "SelfDischargeReturned",
+  selfDischargeDischarged: "SelfDischargeDischarged",
+};
 
-function getLocalDate() {
-  const date = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000);
-  return date.toISOString().slice(0, 10);
+function getKenyaDate() {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: "Africa/Nairobi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function isWard(value: string): value is Ward {
+  return wards.some((ward) => ward === value);
+}
+
+function readCount(formData: FormData, name: string) {
+  const value = formData.get(name);
+  if (typeof value !== "string" || value.trim() === "") return null;
+
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function readBedCount(formData: FormData, id: "previousDay" | "today"): BedCountInput | null {
+  const patientCount = readCount(formData, `${id}[patient]`);
+  const accommodated = readCount(formData, `${id}[accommodated]`);
+  const vacantBeds = readCount(formData, `${id}[vacant_beds]`);
+  const total = readCount(formData, `${id}[total]`);
+
+  if (
+    patientCount === null ||
+    accommodated === null ||
+    vacantBeds === null ||
+    total === null
+  ) {
+    return null;
+  }
+
+  return {
+    period: id === "previousDay" ? "PreviousDay" : "Today",
+    patientCount,
+    accommodated,
+    vacantBeds,
+    total,
+  };
+}
+
+function formatReportDate(value: string) {
+  return new Intl.DateTimeFormat("en-KE", {
+    dateStyle: "medium",
+    timeZone: "UTC",
+  }).format(new Date(value));
 }
 
 function createInitialRows() {
@@ -176,17 +267,39 @@ function EntryGroup({
 }
 
 export default function Home() {
+  const { data: session, isPending: sessionPending, refetch: refetchSession } = authClient.useSession();
   const [rows, setRows] = useState<Record<string, Entry[]>>(createInitialRows);
   const [status, setStatus] = useState("");
   const [today, setToday] = useState("");
   const [reportDate, setReportDate] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [activeView, setActiveView] = useState<"collection" | "reports">("collection");
+  const [reports, setReports] = useState<ReportSummary[]>([]);
+  const [reportsLoaded, setReportsLoaded] = useState(false);
+  const [reportsError, setReportsError] = useState("");
+  const [reportsRefreshKey, setReportsRefreshKey] = useState(0);
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [signOutError, setSignOutError] = useState("");
+  const [setupChecked, setSetupChecked] = useState(false);
+  const [setupAvailable, setSetupAvailable] = useState(false);
+  const [setupError, setSetupError] = useState("");
+  const [setupName, setSetupName] = useState("");
+  const [setupEmail, setSetupEmail] = useState("");
+  const [setupPassword, setSetupPassword] = useState("");
+  const [setupPasswordConfirmation, setSetupPasswordConfirmation] = useState("");
+  const [setupToken, setSetupToken] = useState("");
+  const [isSettingUp, setIsSettingUp] = useState(false);
+  const isReportsLoading = activeView === "reports" && !reportsLoaded;
+  const sessionId = session?.session.id;
 
   useEffect(() => {
     const updateToday = () => {
-      const currentDate = getLocalDate();
+      const currentDate = getKenyaDate();
       setToday(currentDate);
       setReportDate((current) => current || currentDate);
     };
@@ -195,6 +308,72 @@ export default function Home() {
     const intervalId = window.setInterval(updateToday, 60_000);
     return () => window.clearInterval(intervalId);
   }, []);
+
+  useEffect(() => {
+    if (sessionPending || sessionId) return;
+
+    let cancelled = false;
+    fetch("/api/setup", { cache: "no-store" })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok || typeof result.available !== "boolean") {
+          throw new Error("Could not check first-account setup.");
+        }
+        return result as { available: boolean };
+      })
+      .then((result) => {
+        if (!cancelled) setSetupAvailable(result.available);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setSetupError(
+            error instanceof Error ? error.message : "Could not check first-account setup.",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setSetupChecked(true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, sessionPending]);
+
+  useEffect(() => {
+    if (!sessionId || activeView !== "reports") return;
+
+    let cancelled = false;
+
+    fetch("/api/reports", { cache: "no-store" })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) {
+          throw new Error(
+            typeof result.error === "string" ? result.error : "Could not load reports.",
+          );
+        }
+        return result as { reports: ReportSummary[] };
+      })
+      .then((result) => {
+        if (!cancelled) {
+          setReports(result.reports);
+          setReportsLoaded(true);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setReportsError(
+            error instanceof Error ? error.message : "Could not load reports.",
+          );
+          setReportsLoaded(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeView, reportsRefreshKey, sessionId]);
 
   function updateRow(groupId: string, index: number, key: string, value: string) {
     setRows((current) => ({
@@ -223,21 +402,187 @@ export default function Home() {
     }));
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!today || reportDate !== getLocalDate()) {
+    if (!today || reportDate !== getKenyaDate()) {
       setStatus("Reports can only be submitted for today. Select today's date to continue.");
       return;
     }
 
-    setStatus(
-      "Your report is filled in on this page, but it has not been saved. Connect Neon to enable saving.",
-    );
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    const previousDay = readBedCount(formData, "previousDay");
+    const currentDay = readBedCount(formData, "today");
+    const records = {
+      previousDayFigures: readCount(formData, "records[previousDayFigures]"),
+      officeAdmissions: readCount(formData, "records[officeAdmissions]"),
+      paroleAbsconded: readCount(formData, "records[paroleAbsconded]"),
+      dischargesToParole: readCount(formData, "records[dischargesToParole]"),
+      totalRemaining: readCount(formData, "records[totalRemaining]"),
+    };
+
+    if (
+      !previousDay ||
+      !currentDay ||
+      Object.values(records).some((value) => value === null)
+    ) {
+      setStatus("Enter a valid non-negative number in every required count field.");
+      return;
+    }
+
+    const hospitalValue = formData.get("hospital");
+    const wardValue = formData.get("ward");
+    const dateValue = formData.get("reportDate");
+    if (
+      typeof hospitalValue !== "string" ||
+      typeof wardValue !== "string" ||
+      !isWard(wardValue) ||
+      typeof dateValue !== "string"
+    ) {
+      setStatus("Enter a hospital name, select a ward, and choose today's date.");
+      return;
+    }
+
+    const movements = Object.entries(rows).flatMap(([groupId, groupRows]) => {
+      const movementType = movementTypeByGroup[groupId];
+      if (!movementType) return [];
+
+      return groupRows.flatMap((row) => {
+        if (!Object.values(row).some((value) => value.trim() !== "")) return [];
+
+        const fromWard = row.fromWard?.trim() ?? "";
+        const toWard = row.toWard?.trim() ?? "";
+        return [{
+          movementType,
+          hospitalNumber: row.hospitalNumber?.trim() || null,
+          patientName: row.name?.trim() || null,
+          dischargeDate: row.date?.trim() || null,
+          fromWard: fromWard && isWard(fromWard) ? fromWard : null,
+          toWard: toWard && isWard(toWard) ? toWard : null,
+        }];
+      });
+    });
+
+    setIsSubmitting(true);
+    setStatus("");
+    try {
+      const response = await fetch("/api/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          hospital: hospitalValue.trim(),
+          ward: wardValue,
+          reportDate: dateValue,
+          movements,
+          bedCounts: [previousDay, currentDay],
+          records: {
+            ...records,
+            nursingOfficer: formData.get("nursingOfficer"),
+            recordsOfficer: formData.get("recordsOfficer"),
+          },
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(
+          typeof result.error === "string" ? result.error : "Could not save this report.",
+        );
+      }
+
+      form.reset();
+      setRows(createInitialRows());
+      setReportDate(getKenyaDate());
+      setReportsError("");
+      setReportsLoaded(false);
+      setReportsRefreshKey((key) => key + 1);
+      setStatus("Report saved successfully.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not save this report.");
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   function handleReset() {
     setRows(createInitialRows());
     setStatus("");
+  }
+
+  async function handleSignIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsSigningIn(true);
+    setLoginError("");
+
+    try {
+      const result = await authClient.signIn.email({
+        email: loginEmail,
+        password: loginPassword,
+      });
+      if (result.error) {
+        setLoginError(result.error.message || "Sign-in failed.");
+      }
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : "Sign-in failed.");
+    } finally {
+      setIsSigningIn(false);
+    }
+  }
+
+  async function handleInitialSetup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSetupError("");
+    if (setupPassword !== setupPasswordConfirmation) {
+      setSetupError("The passwords do not match.");
+      return;
+    }
+
+    setIsSettingUp(true);
+    try {
+      const response = await fetch("/api/auth/sign-up/email", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-staff-setup-token": setupToken,
+        },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          name: setupName,
+          email: setupEmail,
+          password: setupPassword,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(
+          typeof result.message === "string"
+            ? result.message
+            : "Could not create the initial staff account.",
+        );
+      }
+
+      setSetupToken("");
+      setSetupPassword("");
+      setSetupPasswordConfirmation("");
+      await refetchSession();
+    } catch (error) {
+      setSetupError(
+        error instanceof Error ? error.message : "Could not create the initial staff account.",
+      );
+    } finally {
+      setIsSettingUp(false);
+    }
+  }
+
+  async function handleSignOut() {
+    setSignOutError("");
+    try {
+      const result = await authClient.signOut();
+      if (result.error) {
+        setSignOutError(result.error.message || "Sign-out failed.");
+      }
+    } catch (error) {
+      setSignOutError(error instanceof Error ? error.message : "Sign-out failed.");
+    }
   }
 
   function renderGroup(groupId: string) {
@@ -252,6 +597,138 @@ export default function Home() {
         onRemove={(index) => removeRow(groupId, index)}
         onChange={(index, key, value) => updateRow(groupId, index, key, value)}
       />
+    );
+  }
+
+  if (sessionPending || (!session && !setupChecked)) {
+    return (
+      <main className="auth-page" aria-busy="true">
+        <p>Checking staff access…</p>
+      </main>
+    );
+  }
+
+  if (!session) {
+    if (setupAvailable) {
+      return (
+        <main className="auth-page">
+          <section className="auth-card" aria-labelledby="setup-title">
+            <div className="auth-mark" aria-hidden="true">✚</div>
+            <p className="eyebrow">KIGUMO SUB-COUNTY HOSPITAL</p>
+            <h1 id="setup-title">Create initial staff account</h1>
+            <p className="auth-copy">
+              This one-time setup is available only before the first account is created.
+            </p>
+            <form className="auth-form" onSubmit={handleInitialSetup}>
+              <label className="input-field" htmlFor="setup-name">
+                <span>Staff name</span>
+                <input
+                  autoComplete="name"
+                  id="setup-name"
+                  maxLength={160}
+                  onChange={(event) => setSetupName(event.target.value)}
+                  required
+                  value={setupName}
+                />
+              </label>
+              <label className="input-field" htmlFor="setup-email">
+                <span>Email</span>
+                <input
+                  autoComplete="email"
+                  id="setup-email"
+                  onChange={(event) => setSetupEmail(event.target.value)}
+                  required
+                  type="email"
+                  value={setupEmail}
+                />
+              </label>
+              <label className="input-field" htmlFor="setup-password">
+                <span>Password (at least 12 characters)</span>
+                <input
+                  autoComplete="new-password"
+                  id="setup-password"
+                  minLength={12}
+                  onChange={(event) => setSetupPassword(event.target.value)}
+                  required
+                  type="password"
+                  value={setupPassword}
+                />
+              </label>
+              <label className="input-field" htmlFor="setup-password-confirmation">
+                <span>Confirm password</span>
+                <input
+                  autoComplete="new-password"
+                  id="setup-password-confirmation"
+                  minLength={12}
+                  onChange={(event) => setSetupPasswordConfirmation(event.target.value)}
+                  required
+                  type="password"
+                  value={setupPasswordConfirmation}
+                />
+              </label>
+              <label className="input-field" htmlFor="setup-token">
+                <span>One-time setup token</span>
+                <input
+                  autoComplete="off"
+                  id="setup-token"
+                  onChange={(event) => setSetupToken(event.target.value)}
+                  required
+                  type="password"
+                  value={setupToken}
+                />
+              </label>
+              {setupError && <p className="auth-error" role="alert">{setupError}</p>}
+              <button className="button button-primary auth-submit" disabled={isSettingUp} type="submit">
+                {isSettingUp ? "Creating account…" : "Create staff account"}
+              </button>
+            </form>
+            <p className="auth-note">Registration closes automatically after the first account is created.</p>
+          </section>
+        </main>
+      );
+    }
+
+    return (
+      <main className="auth-page">
+        <section className="auth-card" aria-labelledby="sign-in-title">
+          <div className="auth-mark" aria-hidden="true">✚</div>
+          <p className="eyebrow">KIGUMO SUB-COUNTY HOSPITAL</p>
+          <h1 id="sign-in-title">Staff sign in</h1>
+          <p className="auth-copy">Sign in with your provisioned hospital account to access reports.</p>
+          <form className="auth-form" onSubmit={handleSignIn}>
+            <label className="input-field" htmlFor="login-email">
+              <span>Email</span>
+              <input
+                autoComplete="username"
+                id="login-email"
+                onChange={(event) => setLoginEmail(event.target.value)}
+                required
+                type="email"
+                value={loginEmail}
+              />
+            </label>
+            <label className="input-field" htmlFor="login-password">
+              <span>Password</span>
+              <input
+                autoComplete="current-password"
+                id="login-password"
+                onChange={(event) => setLoginPassword(event.target.value)}
+                required
+                type="password"
+                value={loginPassword}
+              />
+            </label>
+            {loginError && <p className="auth-error" role="alert">{loginError}</p>}
+            <button className="button button-primary auth-submit" disabled={isSigningIn} type="submit">
+              {isSigningIn ? "Signing in…" : "Sign in"}
+            </button>
+          </form>
+          {setupError && <p className="auth-error" role="alert">{setupError}</p>}
+          <p className="auth-note">
+            No account yet? Ask your system administrator to configure the one-time setup token.
+          </p>
+        </section>
+      </main>
     );
   }
 
@@ -288,6 +765,11 @@ export default function Home() {
         <div className="topbar-note">
           <span className="live-dot" aria-hidden="true" />
           MURANG&apos;A COUNTY GOVERNMENT
+        </div>
+        <div className="session-actions">
+          {signOutError && <span className="session-error" role="alert">{signOutError}</span>}
+          <span className="session-user">{session.user.name}</span>
+          <button className="session-signout" onClick={handleSignOut} type="button">Sign out</button>
         </div>
       </header>
 
@@ -328,6 +810,9 @@ export default function Home() {
               className={`sidebar-link${activeView === "reports" ? " sidebar-link-active" : ""}`}
               type="button"
               onClick={() => {
+                setReportsError("");
+                setReportsLoaded(false);
+                setReportsRefreshKey((key) => key + 1);
                 setActiveView("reports");
                 setMobileSidebarOpen(false);
               }}
@@ -371,6 +856,7 @@ export default function Home() {
         <form
           className="report-card"
           hidden={activeView !== "collection"}
+          onChange={() => setStatus("")}
           onSubmit={handleSubmit}
           onReset={handleReset}
         >
@@ -561,24 +1047,28 @@ export default function Home() {
           <div className="form-footer">
             <p className="privacy-note">
               <span aria-hidden="true">i</span>
-              Patient details stay in this form until you connect a database.
+              Patient details are saved and visible to authorized hospital staff.
             </p>
             <div className="form-actions">
               <button className="button button-secondary" type="reset">Clear form</button>
-              <button className="button button-primary" type="submit">
-                Prepare report <span aria-hidden="true">→</span>
+              <button className="button button-primary" disabled={isSubmitting} type="submit">
+                {isSubmitting ? "Saving report…" : "Save report"} <span aria-hidden="true">→</span>
               </button>
             </div>
           </div>
           {status && (
-            <p className="form-status" role="status">
-              <span aria-hidden="true">✓</span> {status}
+            <p
+              className={`form-status${status === "Report saved successfully." ? " form-status-success" : " form-status-error"}`}
+              role="status"
+            >
+              <span aria-hidden="true">{status === "Report saved successfully." ? "✓" : "!"}</span>
+              {status}
             </p>
           )}
         </form>
         <section
           className="reports-empty"
-          hidden={activeView !== "reports"}
+          hidden={activeView !== "reports" || !reportsLoaded || isReportsLoading || reportsError !== "" || reports.length > 0}
           aria-labelledby="reports-empty-title"
         >
             <div className="reports-empty-icon" aria-hidden="true">
@@ -588,11 +1078,51 @@ export default function Home() {
               </svg>
             </div>
             <h2 id="reports-empty-title">No reports yet</h2>
-            <p>Reports will appear here after they are saved. Database saving is not connected yet.</p>
+            <p>Saved daily ward reports will appear here.</p>
             <button className="button button-primary" type="button" onClick={() => setActiveView("collection")}>
               Open daily collection form <span aria-hidden="true">→</span>
             </button>
         </section>
+        {isReportsLoading && (
+          <section className="reports-state" aria-live="polite">Loading saved reports…</section>
+        )}
+        {activeView === "reports" && reportsError && (
+          <section className="reports-state reports-state-error" role="alert">
+            {reportsError}
+          </section>
+        )}
+        {activeView === "reports" && reportsLoaded && !isReportsLoading && !reportsError && reports.length > 0 && (
+          <section className="report-list" aria-label="Saved daily reports">
+            {reports.map((report) => {
+              const previous = report.bedCounts.find((count) => count.period === "PreviousDay");
+              const current = report.bedCounts.find((count) => count.period === "Today");
+              return (
+                <article className="report-list-card" key={report.id}>
+                  <div className="report-list-heading">
+                    <div>
+                      <p className="form-kicker">{formatReportDate(report.reportDate)}</p>
+                      <h2>{report.ward} ward</h2>
+                    </div>
+                    <span>{report.hospital}</span>
+                  </div>
+                  <div className="report-list-counts">
+                    <p>
+                      <strong>Previous day</strong>
+                      <span>{previous ? `${previous.patientCount} patients · ${previous.accommodated} accommodated · ${previous.vacantBeds} vacant · ${previous.total} total` : "Counts unavailable"}</span>
+                    </p>
+                    <p>
+                      <strong>Today</strong>
+                      <span>{current ? `${current.patientCount} patients · ${current.accommodated} accommodated · ${current.vacantBeds} vacant · ${current.total} total` : "Counts unavailable"}</span>
+                    </p>
+                  </div>
+                  <p className="report-list-footer">
+                    {report._count.movements} patient movement{report._count.movements === 1 ? "" : "s"}
+                  </p>
+                </article>
+              );
+            })}
+          </section>
+        )}
 
         <footer className="page-footer">
           <span>Kigumo Sub-County Hospital</span>

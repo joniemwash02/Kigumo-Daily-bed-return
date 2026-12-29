@@ -11,3 +11,160 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+model User {
+  id            String    @id
+  name          String
+  email         String
+  emailVerified Boolean   @default(false)
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  sessions      Session[]
+  accounts      Account[]
+
+  @@unique([email])
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([token])
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+enum Ward {
+  Maternity
+  Male
+  Female
+  Paediatric
+}
+
+enum MovementType {
+  Admission
+  Discharge
+  TransferIn
+  TransferOut
+  LeaveFrom
+  LeaveTo
+  SelfDischargeReturned
+  SelfDischargeDischarged
+}
+
+enum CountPeriod {
+  PreviousDay
+  Today
+}
+
+model DailyReport {
+  id         String   @id @default(cuid())
+  hospital   String
+  ward       Ward
+  reportDate DateTime @db.Date
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  movements PatientMovement[]
+  bedCounts BedCount[]
+  records   RecordsOffice?
+
+  @@unique([hospital, ward, reportDate])
+  @@map("daily_report")
+}
+
+model PatientMovement {
+  id             String       @id @default(cuid())
+  reportId       String
+  movementType   MovementType
+  hospitalNumber String?
+  patientName    String?
+  dischargeDate  DateTime?    @db.Date
+  fromWard       Ward?
+  toWard         Ward?
+  createdAt      DateTime     @default(now())
+
+  report DailyReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([reportId])
+  @@map("patient_movement")
+}
+
+model BedCount {
+  id           String      @id @default(cuid())
+  reportId     String
+  period       CountPeriod
+  patientCount Int
+  accommodated Int
+  vacantBeds   Int
+  total        Int
+
+  report DailyReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, period])
+  @@map("bed_count")
+}
+
+model RecordsOffice {
+  id                 String @id @default(cuid())
+  reportId           String @unique
+  previousDayFigures Int
+  officeAdmissions   Int
+  paroleAbsconded    Int
+  dischargesToParole Int
+  totalRemaining     Int
+  nursingOfficer     String
+  recordsOfficer     String
+
+  report DailyReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@map("records_office")
+}
+
+model StaffSetup {
+  key         String   @id
+  completedAt DateTime @default(now())
+
+  @@map("staff_setup")
+}

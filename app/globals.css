@@ -176,6 +176,42 @@ button {
   box-shadow: 0 0 0 3px #e4f2eb;
 }
 
+.session-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: 12px;
+}
+
+.session-user {
+  max-width: 180px;
+  overflow: hidden;
+  color: #53635b;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-signout {
+  padding: 7px 10px;
+  border: 1px solid #dfe7e1;
+  border-radius: 7px;
+  background: #fff;
+  color: #53635b;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.session-signout:hover {
+  border-color: #b7d7c1;
+  color: var(--green-dark);
+}
+
+.session-error {
+  color: #a33b37;
+  font-size: 11px;
+}
+
 .page-content {
   width: min(100% - 48px, 920px);
   margin: 0 auto;
@@ -397,6 +433,177 @@ button {
   color: #7e8b84;
   font-size: 12px;
   line-height: 1.6;
+}
+
+.reports-state {
+  padding: 28px;
+  border: 1px solid #e5e8e5;
+  border-radius: 12px;
+  background: #fff;
+  color: #697771;
+  text-align: center;
+}
+
+.reports-state-error {
+  color: #a33b37;
+}
+
+.report-list {
+  display: grid;
+  gap: 14px;
+}
+
+.report-list-card {
+  padding: 20px 22px;
+  border: 1px solid #e5e8e5;
+  border-top: 3px solid var(--green);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 8px 26px rgba(32, 63, 54, 0.035);
+}
+
+.report-list-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.report-list-heading .form-kicker {
+  margin-bottom: 5px;
+}
+
+.report-list-heading h2 {
+  margin: 0;
+  color: #293a35;
+  font-size: 16px;
+}
+
+.report-list-heading > span {
+  color: #7e8b84;
+  font-size: 11px;
+  text-align: right;
+}
+
+.report-list-counts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.report-list-counts p {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 11px 12px;
+  border-radius: 8px;
+  background: #f5f8f5;
+}
+
+.report-list-counts strong {
+  color: #40534a;
+  font-size: 11px;
+}
+
+.report-list-counts span {
+  color: #738079;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.report-list-footer {
+  margin: 13px 0 0;
+  color: #829089;
+  font-size: 10px;
+}
+
+.auth-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 0, rgba(0, 155, 73, 0.07), transparent 36%),
+    var(--background);
+}
+
+.auth-page > p {
+  color: #697771;
+  font-size: 13px;
+}
+
+.auth-card {
+  width: min(100%, 420px);
+  padding: 34px;
+  border: 1px solid #e2e9e3;
+  border-top: 4px solid var(--green);
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 18px 54px rgba(32, 63, 54, 0.08);
+}
+
+.auth-mark {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 22px;
+  border: 1px solid #d8eadd;
+  border-radius: 11px;
+  background: #edf7ef;
+  color: var(--green);
+  font-size: 22px;
+}
+
+.auth-card .eyebrow {
+  margin-bottom: 7px;
+}
+
+.auth-card h1 {
+  margin: 0;
+  color: #293a35;
+  font-size: 25px;
+  letter-spacing: -0.03em;
+}
+
+.auth-copy,
+.auth-note {
+  color: #7e8b84;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.auth-copy {
+  margin: 9px 0 22px;
+}
+
+.auth-form {
+  display: grid;
+  gap: 15px;
+}
+
+.auth-submit {
+  justify-content: center;
+  min-height: 42px;
+  margin-top: 3px;
+}
+
+.auth-submit:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.auth-error {
+  margin: 0;
+  color: #a33b37;
+  font-size: 12px;
+}
+
+.auth-note {
+  margin: 18px 0 0;
+  padding-top: 15px;
+  border-top: 1px solid #edf0ed;
 }
 
 .page-intro {
@@ -942,6 +1149,12 @@ button {
   font-weight: 800;
 }
 
+.form-status-error {
+  border-top-color: #f0d7d4;
+  background: #fff5f4;
+  color: #983d37;
+}
+
 .page-footer {
   display: flex;
   justify-content: space-between;
@@ -959,7 +1172,8 @@ button {
 @media (max-width: 700px) {
   .topbar {
     height: 58px;
-    padding: 0 14px;
+    gap: 8px;
+    padding: 0 10px;
   }
 
   .topbar-leading {
@@ -967,11 +1181,28 @@ button {
   }
 
   .topbar-note {
-    max-width: 150px;
-    overflow: hidden;
-    font-size: 9px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: none;
+  }
+
+  .session-actions {
+    gap: 7px;
+    margin-left: auto;
+  }
+
+  .session-user {
+    display: none;
+  }
+
+  .session-signout {
+    padding: 6px 8px;
+  }
+
+  .report-list-counts {
+    grid-template-columns: 1fr;
+  }
+
+  .report-list-card {
+    padding: 16px;
   }
 
   .workspace-layout {

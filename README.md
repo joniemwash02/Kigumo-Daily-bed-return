@@ -20,6 +20,17 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Initial staff account
+
+The app does not ship with default credentials. To enable the one-time setup screen:
+
+1. Generate a random token with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`.
+2. Add the token as `STAFF_SETUP_TOKEN` in the server's ignored `.env` file. Do not commit or share it.
+3. Restart the app, open the home page, and enter the token with the first staff member's name, email, and a password of at least 12 characters.
+4. Remove `STAFF_SETUP_TOKEN` from `.env` after account creation.
+
+The setup screen and sign-up endpoint close after the first account is created. There are no built-in default credentials.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
